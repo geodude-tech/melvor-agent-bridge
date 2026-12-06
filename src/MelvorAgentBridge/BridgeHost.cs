@@ -7,13 +7,14 @@ using System.Threading;
 using Godot;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Core;
+using MelvorAgentBridge.Writes;
 
 namespace MelvorAgentBridge;
 
 /// <summary>
-/// Wires the bridge together. Phase 1 is read-only: /health, /state, /events. There is no write path in this
-/// assembly at all (see docs/phase3-actions.md for the planned allowlist). Nothing here may crash or block
-/// the game: every entry point catches everything, and the frame handler switches itself off if it keeps failing.
+/// Wires the bridge together. Reads: GET /health, /state, /events. Writes (phase 3): six allowlisted POST
+/// endpoints in Writes/, dry run by default, audited, one per frame (see README "Writes"). Nothing here may crash or
+/// block the game: every entry point catches everything, and the frame handler switches itself off if it keeps failing.
 /// </summary>
 public static class BridgeHost
 {
@@ -60,6 +61,9 @@ public static class BridgeHost
             bool paused = tree.Paused;
             s_paused = paused;
             FramePump.Pump(paused);
+            FramePump.PumpWrites(paused);
+            if (!paused && StopAfter.HasPending)
+                StopAfter.Tick(() => GameLocator.Current(tree), () => KillSwitchEngaged(out _), () => VersionGate.Ok);
             ulong now = Time.GetTicksMsec();
             if (now - s_lastTickMs >= 1000 && !paused)
             {
@@ -80,17 +84,49 @@ public static class BridgeHost
         }
     }
 
+    static WriteDispatcher? s_writes;
+    static readonly object s_writesGate = new();
+
+    /// <summary>Built on first use from the current config (tests call ResetWrites after changing it).</summary>
+    internal static WriteDispatcher Writes
+    {
+        get
+        {
+            lock (s_writesGate)
+            {
+                if (s_writes != null) return s_writes;
+                var audit = new Audit(BridgeConfig.Current.AuditPath);
+                StopAfter.Audit = audit;
+                s_writes = new WriteDispatcher(GameWrites.All(), audit,
+                    () => s_tree == null ? null : GameLocator.Current(s_tree),
+                    job => FramePump.RunWrite(job, WriteDispatcher.WriteTimeoutMs, () => s_paused),
+                    () => { KillSwitchEngaged(out var p); return p; },
+                    () => (VersionGate.Ok, VersionGate.Reason));
+                return s_writes;
+            }
+        }
+    }
+    internal static void ResetWrites() { lock (s_writesGate) s_writes = null; }
+
     static bool KillSwitchEngaged(out List<string> present)
     {
         present = BridgeConfig.Current.KillSwitchFiles.Where(f => { try { return File.Exists(f); } catch { return false; } }).ToList();
         return present.Count > 0;
     }
 
-    // Runs on a server worker thread. Only /state touches the game, and only through FramePump.
-    static (int, byte[]) Handle(string path, string query)
+    // Runs on a server worker thread. Only /state and the writes touch the game, and only through FramePump.
+    static (int, byte[]) Handle(string method, string path, string query, byte[] body)
     {
         try
         {
+            if (method == "POST")
+            {
+                // The dispatcher checks (and audits) kill switch and version gate itself.
+                if (Writes.Has(path)) return Writes.Handle(path, body);
+                if (path is "/health" or "/state" or "/events") return (405, Json.Error("this path is GET only"));
+                return Writes.Handle(path, body);   // audited 404 with the list of allowed writes
+            }
+            if (Writes.Has(path)) return (405, Json.Error("writes are POST with a JSON body (dry_run defaults to true)"));
             var q = ParseQuery(query);
             if (path == "/health") return (200, Health());
             if (!VersionGate.Ok) return (409, Json.Error("version gate closed", VersionGate.Reason));
@@ -102,14 +138,14 @@ public static class BridgeHost
                     var fields = new HashSet<string>((q.TryGetValue("fields", out string? f) ? f : "summary").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                     var unknown = fields.Where(x => !StateReader.KnownFields.Contains(x)).ToList();
                     if (unknown.Count > 0) return (400, Json.Error("unknown fields: " + string.Join(",", unknown) + "; known: " + string.Join(",", StateReader.KnownFields)));
-                    var (outcome, body) = FramePump.Run(() =>
+                    var (outcome, stateBody) = FramePump.Run(() =>
                     {
                         Game? g = GameLocator.Current(s_tree!);
                         return g == null ? Json.Error("no character open") : StateReader.Build(g, fields);
                     }, 3000);
                     return outcome switch
                     {
-                        FramePump.Outcome.Ok => (200, body!),
+                        FramePump.Outcome.Ok => (200, stateBody!),
                         FramePump.Outcome.Paused => (503, Json.Error("game is computing offline progress; try again shortly")),
                         FramePump.Outcome.Busy => (503, Json.Error("busy")),
                         FramePump.Outcome.Timeout => (504, Json.Error("main thread did not answer in 3 s")),
@@ -123,7 +159,7 @@ public static class BridgeHost
                     return (200, EventFeed.Since(since, max));
                 }
                 default:
-                    return (404, Json.Error("unknown path; this version has GET /health, /state, /events"));
+                    return (404, Json.Error("unknown path; GET /health, /state, /events; POST " + string.Join(", ", Writes.Routes)));
             }
         }
         catch (Exception e)
@@ -153,7 +189,13 @@ public static class BridgeHost
             w.WriteString("game_sha256", VersionGate.Actual);
             w.WriteString("expected_sha256", BridgeConfig.Current.ExpectedGameSha256);
             w.WriteEndObject();
-            w.WriteString("writes", "not_built");   // phase 1 has no write code at all
+            w.WriteString("writes", "allowlist");
+            w.WriteStartArray("write_routes");
+            foreach (string r in Writes.Routes) w.WriteStringValue("POST " + r);
+            w.WriteEndArray();
+            w.WriteString("audit", Writes.Audit.Path);
+            w.WritePropertyName("stop_after_pending");
+            Json.Value(w, StopAfter.Describe());
             w.WriteStartObject("kill_switch");
             w.WriteBoolean("engaged", killed);
             w.WriteStartArray("files");

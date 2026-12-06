@@ -5,6 +5,14 @@
   melvorctl state [--fields summary,bank,astrology,currencies,all]
   melvorctl events [--since N] [--max N]
 
+Writes (every one is a DRY RUN unless --yes is given; the bridge also defaults to dry_run):
+  melvorctl study CONSTELLATION                       [--yes]
+  melvorctl unlock CONSTELLATION [--node NODE]        [--yes]   (no --node: every node affordable now)
+  melvorctl start SKILL TARGET [--location LOC] [--stop-after SECONDS] [--yes]
+  melvorctl stop [--force]                            [--yes]
+  melvorctl buy PURCHASE_ID --max-gold GP [--qty N]   [--yes]
+  melvorctl sell ITEM QTY [--keep N]                  [--yes]
+
 Socket: $MELVOR_AGENT_SOCKET, else "socket_path" in the config
 ($MELVOR_AGENT_CONFIG, else ${XDG_CONFIG_HOME:-~/.config}/melvor-agent/config.json),
 else ${XDG_STATE_HOME:-~/.local/state}/melvor-agent/melvor-agent.sock.
@@ -38,12 +46,16 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         s.connect(self._path)
         self.sock = s
 
-def get(path, query=None):
+def get(path, query=None, body=None):
     url = path + ("?" + urllib.parse.urlencode(query) if query else "")
     sp = socket_path()
     try:
         c = UnixHTTPConnection(sp)
-        c.request("GET", url)
+        if body is None:
+            c.request("GET", url)
+        else:
+            data = json.dumps(body, separators=(",", ":")).encode()
+            c.request("POST", url, body=data, headers={"Content-Type": "application/json", "Content-Length": str(len(data))})
         r = c.getresponse()
         body = r.read().decode("utf-8", "replace")
         return r.status, body
@@ -57,13 +69,32 @@ def main():
     sub.add_parser("health")
     st = sub.add_parser("state"); st.add_argument("--fields", default=None)
     ev = sub.add_parser("events"); ev.add_argument("--since", type=int, default=0); ev.add_argument("--max", type=int, default=100)
+    def write(name, help_):
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("--yes", action="store_true", help="really do it (default: dry run)")
+        return p
+    w = write("study", "study a constellation"); w.add_argument("constellation")
+    w = write("unlock", "unlock astrology nodes"); w.add_argument("constellation"); w.add_argument("--node")
+    w = write("start", "start a non-combat skill action"); w.add_argument("skill"); w.add_argument("target")
+    w.add_argument("--location"); w.add_argument("--stop-after", type=float, dest="stop_after")
+    w = write("stop", "stop the running action"); w.add_argument("--force", action="store_true")
+    w = write("buy", "buy one shop purchase"); w.add_argument("purchase_id"); w.add_argument("--max-gold", type=int, required=True, dest="max_gold"); w.add_argument("--qty", type=int)
+    w = write("sell", "sell bank items"); w.add_argument("item"); w.add_argument("qty", type=int); w.add_argument("--keep", type=int)
     a = ap.parse_args()
     if a.cmd == "health":
         code, body = get("/health")
     elif a.cmd == "state":
         code, body = get("/state", {"fields": a.fields} if a.fields else None)
-    else:
+    elif a.cmd == "events":
         code, body = get("/events", {"since": a.since, "max": a.max})
+    else:
+        routes = {"study": "/astrology/study", "unlock": "/astrology/unlock", "start": "/skill/start",
+                  "stop": "/skill/stop", "buy": "/shop/buy", "sell": "/bank/sell"}
+        fields = {"study": ["constellation"], "unlock": ["constellation", "node"], "start": ["skill", "target", "location", "stop_after"],
+                  "stop": ["force"], "buy": ["purchase_id", "qty", "max_gold"], "sell": ["item", "qty", "keep"]}[a.cmd]
+        req = {k: getattr(a, k) for k in fields if getattr(a, k) not in (None, False)}
+        req["dry_run"] = not a.yes
+        code, body = get(routes[a.cmd], body=req)
     try:
         print(json.dumps(json.loads(body), separators=(",", ":")))
     except ValueError:

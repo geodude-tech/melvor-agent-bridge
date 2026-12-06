@@ -1,7 +1,18 @@
-# Phase 3 design: the action allowlist (NOT BUILT)
+# Phase 3 design: the action allowlist (BUILT in 0.2.0)
 
-Status: design only. Nothing in this file is compiled; `src/` contains no code that changes the game, and
-`tests/Verify` fails the build if a state-changing game member is ever referenced before phase 3 is approved.
+Status: built in `src/MelvorAgentBridge/Writes/` (owner approved writes on 2026-12-05). The README "Writes" section
+is the reference; this file keeps the original design. Differences from the design below:
+
+- `/skill/start` takes `{skill, target|recipe|action, location?, stop_after?}`; `stop_after` (seconds) is one pending
+  stop checked every frame, cancelled by any new start/stop, kill switch or character change.
+- `/astrology/unlock` takes `node` optional (omitted = every node affordable now) instead of `"ready"`.
+- `/shop/buy` is a deny list (owner-only categories and ids, gear, non-gold currencies) plus a required `max_gold`
+  and a 2,000,000 gp config cap, not a category allowlist. Cookstations, fire pits, wine, Unlock Bonfire, Farmhand
+  and bank slots are refused.
+- `/bank/sell` is a deny list (Mahogany logs, equipment except configured spares with keep >= 1) plus a qty cap,
+  not a `sellable.json` allowlist.
+- `tests/Verify` now checks an allowlist of write members (and that they are only called from `Writes/`) instead of
+  forbidding all of them.
 
 ## Shape
 

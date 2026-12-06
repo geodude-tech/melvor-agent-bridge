@@ -4,5 +4,12 @@
   "socket_path": "~/.local/state/melvor-agent/melvor-agent.sock",
   "log_path": "~/.local/state/melvor-agent/bridge.log",
   "kill_switch_files": ["~/.config/melvor-agent/disabled"],
-  "key_items": ["MelvorBase:BucketofSand", "MelvorBase:RuniteOre"]
+  "key_items": ["MelvorBase:BucketofSand", "MelvorBase:RuniteOre"],
+  "audit_path": "~/.local/state/melvor-agent/audit.jsonl",
+  "shop_max_gold_per_call": 2000000,
+  "shop_max_qty": 1,
+  "shop_deny_ids": [],
+  "sell_max_qty_per_call": 10000,
+  "sell_deny_ids": [],
+  "sell_gear_keep": {"AdamantDefender": 1}
 }

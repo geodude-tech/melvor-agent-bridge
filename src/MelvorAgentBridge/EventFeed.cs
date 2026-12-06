@@ -7,18 +7,21 @@ using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Entities;
 using GamesByMalcs.Melvor2.Entities.Astrology;
+using GamesByMalcs.Melvor2.Entities.Shop;
+using GamesByMalcs.Melvor2.Components.Shop;
+using GamesByMalcs.Melvor2.Components.ItemSales;
 
 namespace MelvorAgentBridge;
 
 /// <summary>
 /// A ring buffer of game events (action started/stopped, level up, astrology unlocks, studied constellation
-/// changed), filled by handlers on the game's own events. Handlers run on whatever thread the game raises them
+/// changed, shop purchases, item sales, and the bridge's own applied writes), filled by handlers on the game's own events. Handlers run on whatever thread the game raises them
 /// on (the offline-progress thread too), so they only record ids under a lock and never throw into the game.
 /// </summary>
 public static class EventFeed
 {
     const int Capacity = 512;
-    sealed record Entry(long Seq, long AtMs, string Type, string? Skill, string? Target, int? Level);
+    sealed record Entry(long Seq, long AtMs, string Type, string? Skill, string? Target, int? Level, long? Qty);
     static readonly Entry?[] Ring = new Entry?[Capacity];
     static readonly object Gate = new();
     static long s_next = 1;
@@ -27,14 +30,17 @@ public static class EventFeed
 
     public static long NextSeq { get { lock (Gate) return s_next; } }
 
-    static void Add(string type, string? skill, string? target = null, int? level = null)
+    /// <summary>Any thread. Used by the write path for bridge-made changes ("write_*" events).</summary>
+    internal static void Record(string type, string? skill, string? target, long? qty) => Add(type, skill, target, null, qty);
+
+    static void Add(string type, string? skill, string? target = null, int? level = null, long? qty = null)
     {
         try
         {
             lock (Gate)
             {
                 long seq = s_next++;
-                Ring[seq % Capacity] = new Entry(seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), type, Short(skill), Short(target), level);
+                Ring[seq % Capacity] = new Entry(seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), type, Short(skill), Short(target), level, qty);
             }
         }
         catch { }
@@ -95,6 +101,25 @@ public static class EventFeed
             }
         }
         catch (Exception e) { Log.Write("events: astrology hooks unavailable: " + e.Message); }
+
+        try
+        {
+            if (g.Entities.TryGetObjectById("MelvorBase:Shop", out GameEntity? se) && se is ShopEntity shop)
+            {
+                ShopComponent sc = shop.Shop;
+                EventHandler<ShopPurchaseBoughtEventArgs> bought = (_, e) => { try { Add("purchase", null, e.Purchase.Id, null, e.NewValue - e.OldValue); } catch { } };
+                sc.PurchaseBought += bought;
+                s_detach.Add(() => sc.PurchaseBought -= bought);
+            }
+            if (g.Entities.TryGetObjectById("MelvorBase:Bank", out GameEntity? bke) && bke is GamesByMalcs.Melvor2.Entities.Bank.BankEntity bank)
+            {
+            ItemSaleComponent sales = bank.ItemSales;
+            EventHandler<ItemSoldEventArgs> sold = (_, e) => { try { Add("item_sold", null, e.Item.Id, null, e.Quantity); } catch { } };
+            sales.ItemSold += sold;
+            s_detach.Add(() => sales.ItemSold -= sold);
+            }
+        }
+        catch (Exception e) { Log.Write("events: shop/sale hooks unavailable: " + e.Message); }
     }
 
     /// <summary>Any thread. Events with seq &gt;= since (oldest kept first), and the cursor for the next call.</summary>
@@ -122,6 +147,7 @@ public static class EventFeed
                     if (e.Skill != null) w.WriteString("skill", e.Skill);
                     if (e.Target != null) w.WriteString("target", e.Target);
                     if (e.Level != null) w.WriteNumber("level", e.Level.Value);
+                    if (e.Qty != null) w.WriteNumber("qty", e.Qty.Value);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();

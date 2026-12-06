@@ -20,6 +20,20 @@ public sealed class BridgeConfig
     public string ConfigPath { get; init; } = "";
     public string? LoadError { get; init; }
 
+    // ---- write rails (phase 3). Defaults are the safe values; the config can tighten or extend lists,
+    // but the compiled-in deny rules in Writes/Rails.cs always apply on top.
+    public string AuditPath { get; init; } = "";
+    /// <summary>Hard ceiling of gold one /shop/buy call may spend (the request's max_gold must also cover it).</summary>
+    public long ShopMaxGoldPerCall { get; init; } = 2_000_000;
+    public int ShopMaxQty { get; init; } = 1;
+    /// <summary>Extra purchase ids (short or full) /shop/buy refuses.</summary>
+    public IReadOnlyList<string> ShopDenyIds { get; init; } = Array.Empty<string>();
+    public int SellMaxQtyPerCall { get; init; } = 10_000;
+    /// <summary>Extra item ids /bank/sell refuses (Mahogany logs are always refused).</summary>
+    public IReadOnlyList<string> SellDenyIds { get; init; } = Array.Empty<string>();
+    /// <summary>Equipment items that may still be sold (spares only), with the count always kept.</summary>
+    public IReadOnlyDictionary<string, int> SellGearKeep { get; init; } = new Dictionary<string, int> { ["AdamantDefender"] = 1 };
+
     public static BridgeConfig Current { get; private set; } = Defaults("", null);
 
     static string Home => Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -39,6 +53,7 @@ public sealed class BridgeConfig
     {
         SocketPath = Path.Combine(StateDir, "melvor-agent.sock"),
         LogPath = Path.Combine(StateDir, "bridge.log"),
+        AuditPath = Path.Combine(StateDir, "audit.jsonl"),
         KillSwitchFiles = new[] { Path.Combine(ConfigDir, "disabled") },
         ConfigPath = configPath,
         LoadError = error,
@@ -61,6 +76,16 @@ public sealed class BridgeConfig
                 foreach (var e in v.EnumerateArray()) if (e.ValueKind == JsonValueKind.String) l.Add(paths ? Expand(e.GetString()!) : e.GetString()!);
                 return l;
             }
+            long Long(string k, long def, long min, long max) =>
+                r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n) ? Math.Clamp(n, min, max) : def;
+            IReadOnlyDictionary<string, int> GearKeep(IReadOnlyDictionary<string, int> def)
+            {
+                if (!r.TryGetProperty("sell_gear_keep", out var v) || v.ValueKind != JsonValueKind.Object) return def;
+                var m = new Dictionary<string, int>();
+                // A configured keep can never go below 1: the last one of a gear item is never sold.
+                foreach (var p in v.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int n)) m[p.Name] = Math.Max(1, n);
+                return m;
+            }
             Current = new BridgeConfig
             {
                 SocketPath = Environment.GetEnvironmentVariable("MELVOR_AGENT_SOCKET") is { Length: > 0 } s ? s : Str("socket_path", d.SocketPath),
@@ -69,6 +94,13 @@ public sealed class BridgeConfig
                 KillSwitchFiles = List("kill_switch_files", d.KillSwitchFiles, true),
                 KeyItems = List("key_items", Array.Empty<string>(), false),
                 ConfigPath = path,
+                AuditPath = Str("audit_path", d.AuditPath),
+                ShopMaxGoldPerCall = Long("shop_max_gold_per_call", d.ShopMaxGoldPerCall, 0, d.ShopMaxGoldPerCall * 50),
+                ShopMaxQty = (int)Long("shop_max_qty", d.ShopMaxQty, 1, 1000),
+                ShopDenyIds = List("shop_deny_ids", Array.Empty<string>(), false),
+                SellMaxQtyPerCall = (int)Long("sell_max_qty_per_call", d.SellMaxQtyPerCall, 0, 1_000_000),
+                SellDenyIds = List("sell_deny_ids", Array.Empty<string>(), false),
+                SellGearKeep = GearKeep(d.SellGearKeep),
             };
         }
         catch (Exception e)

@@ -108,15 +108,62 @@ var gv = game.GetType("GamesByMalcs.Melvor2.GameMenus.GameView");
 var getGame = gv?.GetMethod("get_Game", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 Check(getGame?.ReturnType.FullName == "GamesByMalcs.Melvor2.Game", "GameView.get_Game exists and returns Game (UnsafeAccessor target)");
 
-// ---------------------------------------------------------------- 4. phase 1 is read-only: no mutating game call is referenced
-var deny = new Regex(@"^(Select\w*|TryStart\w*|TryStop\w*|StartTracking|StudyConstellation|Unlock(Minor|Major)Node|SellItem|SellSelectedItems|ProcessPurchase|RequestQuickBuy\w*|BuryItem|OpenItem|SetXp|AddRawXp|AddStatsXp|AddQuantity|RemoveQuantity|AddGoldPieces|PropagateTick|RequestOfflineHours|ManualEat|SelectFood|Equip\w*|set_\w+|add_Modifiers|Save\w*|Write\w*)$");
+// ---------------------------------------------------------------- 4. writes: only the allowlisted game calls, only from Writes/
+// Every state-changing game member the bridge may call, with its parameter count. Anything else that looks like a
+// write (the deny pattern) fails the build, and so does any member of a combat, thieving, farming, equipment or
+// settings type, read or write.
+var allowedWrites = new Dictionary<string, int>
+{
+    ["GamesByMalcs.Melvor2.Entities.Astrology.AstrologyActionComponent::StudyConstellation"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Astrology.ActiveAstrologyConstellation::UnlockMinorNode"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Astrology.ActiveAstrologyConstellation::UnlockMajorNode"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Woodcutting.WoodcuttingActionComponent::SelectTree"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Mining.MiningActionComponent::SelectRock"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Fishing.FishingActionComponent::SetCurrentLocation"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Fishing.FishingActionComponent::SelectRecipe"] = 1,
+    ["GamesByMalcs.Melvor2.Components.CraftingAction.CraftingActionComponent`2::SelectRecipe"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Agility.AgilityActionComponent::SelectCourse"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Hunting.HuntingActionComponent::SelectLocation"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Hunting.HuntingActionComponent::SelectAnimal"] = 1,
+    ["GamesByMalcs.Melvor2.Entities.Hunting.HuntingActionComponent::StartTracking"] = 0,
+    ["GamesByMalcs.Melvor2.Components.Actions.ActionComponent::TryStart"] = 0,
+    ["GamesByMalcs.Melvor2.Components.Actions.ActionComponent::TryStop"] = 1,
+    ["GamesByMalcs.Melvor2.Components.Actions.ActiveActionManager::TryStopActive"] = 1,
+    ["GamesByMalcs.Melvor2.Components.Shop.ShopComponent::ProcessPurchase"] = 2,
+    ["GamesByMalcs.Melvor2.Components.ItemSales.ItemSaleComponent::SellItem"] = 3,
+    ["GamesByMalcs.Melvor2.Components.ItemSales.ItemSaleComponent::GetItemStats"] = 1,
+    ["GamesByMalcs.Melvor2.Stats.ComponentStats::Destroy"] = 0,
+};
+// each allowlisted member exists in ref/ with that parameter count (reflection)
+foreach (var (key, pc) in allowedWrites)
+{
+    string tn = key[..key.IndexOf("::")], mn = key[(key.IndexOf("::") + 2)..];
+    Type? t = game.GetType(tn);
+    Check(t != null && Hierarchy(t).Any(h => h.GetMethods(All).Any(m => m.Name == mn && m.GetParameters().Length == pc)), $"ref/ has {tn.Split('.').Last()}::{mn}/{pc}");
+}
+var deny = new Regex(@"^(Select\w*|TryStart\w*|TryStop\w*|StartTracking|StudyConstellation|Unlock(Minor|Major)Node|SellItem|SellSelectedItems|ProcessPurchase|RequestQuickBuy\w*|BuryItem|OpenItem|SetXp|AddRawXp|AddStatsXp|AddQuantity|RemoveQuantity|AddGoldPieces|PropagateTick|RequestOfflineHours|ManualEat|SelectFood|Equip\w*|Unequip\w*|set_\w+|add_Modifiers|Save\w*|LocalSave|CloudSave|Write\w*|SetCurrent\w*|Toggle\w*|Enable\w*|Disable\w*|Destroy|GetItemStats|Deselect\w*|StartCreating|SetPriority\w*|SetItem\w*|Move\w*|Remove\w*|Clear|Import\w*|Delete\w*|CreateNewSave)$");
+var forbiddenNs = new Regex(@"\.(Combat|Thieving|Farming|Equipment|Settings|Slayer|Prayer|Magic|DebugMenu|Cheats?)(\.|$)");
 var gameRefs = refs.Where(r => r.Assembly == "GamesByMalcs.Melvor2").ToList();
-var bad = gameRefs.Where(r => deny.IsMatch(r.Name)).ToList();
-foreach (var b in bad) Console.WriteLine($"      write call: {b.Type}::{b.Name}");
-Check(bad.Count == 0, $"no state-changing game member is referenced ({gameRefs.Count} game members checked against the deny pattern)");
-Check(!File.ReadAllText(Path.Combine(root, "src/MelvorAgentBridge/MelvorAgentBridge.csproj")).Contains("phase3", StringComparison.OrdinalIgnoreCase)
-      && !Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories).Any(f => f.Contains("Action", StringComparison.Ordinal) && Path.GetFileName(f).StartsWith("Phase3")),
-      "phase 3 action design is not part of the build");
+var writeRefs = gameRefs.Where(r => !r.IsField && deny.IsMatch(r.Name)).ToList();
+var notAllowed = writeRefs.Where(r => !allowedWrites.TryGetValue($"{r.Type}::{r.Name}", out int pc) || pc != r.ParamCount).ToList();
+foreach (var b in notAllowed) Console.WriteLine($"      write call not on the allowlist: {b.Type}::{b.Name}/{b.ParamCount}");
+Check(notAllowed.Count == 0, $"every state-changing game call is on the allowlist ({writeRefs.Count} write refs, {gameRefs.Count} game members checked)");
+var forbidden = gameRefs.Where(r => forbiddenNs.IsMatch(r.Type[..Math.Max(0, r.Type.LastIndexOf('.'))])).ToList();
+foreach (var b in forbidden) Console.WriteLine($"      forbidden area: {b.Type}::{b.Name}");
+Check(forbidden.Count == 0, "no member of a combat/thieving/farming/equipment/settings type is referenced");
+
+// write calls only from MelvorAgentBridge.Writes (including its lambdas and closures)
+var callers = WriteCallSites(ours, n => allowedWrites.Keys.Any(k => k.EndsWith("::" + n)));
+var outside = callers.Where(c => !c.CallerType.StartsWith("MelvorAgentBridge.Writes.")).ToList();
+foreach (var o in outside) Console.WriteLine($"      write call outside Writes/: {o.CallerType}::{o.Method} -> {o.Callee}");
+Check(callers.Count > 0 && outside.Count == 0, $"all {callers.Count} game write call sites are in MelvorAgentBridge.Writes");
+
+// the write routes are exactly the six named endpoints (no generic /action)
+var src = File.ReadAllText(Path.Combine(root, "src/MelvorAgentBridge/Writes/GameWrites.cs"));
+var routes = Regex.Matches(src, "new Endpoint\\(\"([^\"]+)\"").Select(m => m.Groups[1].Value).OrderBy(x => x).ToList();
+Check(routes.SequenceEqual(new[] { "/astrology/study", "/astrology/unlock", "/bank/sell", "/shop/buy", "/skill/start", "/skill/stop" }), "write routes are exactly: " + string.Join(", ", routes));
+Check(!Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories).Any(f => Regex.IsMatch(File.ReadAllText(f), @"(File\.(Write|Copy|Move|Delete)\w*|FileMode\.(Create|Truncate|Append))[^;]*\.sav")),
+    "no source file writes or moves a .sav file");
 
 // ---------------------------------------------------------------- 5. names and versions line up
 string cfg = File.ReadAllText(Path.Combine(root, "packaging/override.cfg"));
@@ -138,26 +185,85 @@ Console.WriteLine(failures == 0 ? "\nALL CHECKS PASSED" : $"\n{failures} CHECK(S
 return failures == 0 ? 0 : 1;
 
 // ================================================================= helpers
-static List<string> ScanCalls(MetadataReader md, byte[] il)
+static List<(string CallerType, string Method, string Callee)> WriteCallSites(string file, Func<string, bool> isWrite)
 {
-    var res = new List<string>();
-    for (int i = 0; i < il.Length; i++)
+    using var pe = new PEReader(File.OpenRead(file));
+    var md = pe.GetMetadataReader();
+    var res = new List<(string, string, string)>();
+    foreach (var th in md.TypeDefinitions)
     {
-        byte op = il[i];
-        // call 0x28, callvirt 0x6F, newobj 0x73, ldftn 0xFE06: operand is a metadata token
-        int tokPos = op is 0x28 or 0x6F or 0x73 ? i + 1 : (op == 0xFE && i + 1 < il.Length && il[i + 1] == 0x06 ? i + 2 : -1);
-        if (tokPos < 0 || tokPos + 4 > il.Length) continue;
-        int token = BitConverter.ToInt32(il, tokPos);
-        var h = MetadataTokens.EntityHandle(token);
-        string? name = h.Kind switch
+        var td = md.GetTypeDefinition(th);
+        string caller = FullDefName(md, th);
+        foreach (var mh in td.GetMethods())
         {
-            HandleKind.MemberReference => Describe(md, (MemberReferenceHandle)h),
-            HandleKind.MethodDefinition => DescribeDef(md, (MethodDefinitionHandle)h),
-            _ => null,
-        };
-        if (name != null) { res.Add(name); i = tokPos + 3; }
+            var mdef = md.GetMethodDefinition(mh);
+            if (mdef.RelativeVirtualAddress == 0) continue;
+            var il = pe.GetMethodBody(mdef.RelativeVirtualAddress).GetILBytes()!;
+            foreach (var call in ScanCalls(md, il))
+            {
+                string name = call[(call.LastIndexOf("::") + 2)..];
+                if (call.StartsWith("GamesByMalcs.") && isWrite(name)) res.Add((caller, md.GetString(mdef.Name), call));
+            }
+        }
     }
     return res;
+}
+static string FullDefName(MetadataReader md, TypeDefinitionHandle h)
+{
+    var td = md.GetTypeDefinition(h);
+    var outer = td.GetDeclaringType();
+    if (!outer.IsNil) return FullDefName(md, outer) + "+" + md.GetString(td.Name);
+    string ns = md.GetString(td.Namespace);
+    return (ns.Length > 0 ? ns + "." : "") + md.GetString(td.Name);
+}
+static List<string> ScanCalls(MetadataReader md, byte[] il)
+{
+    // Walk real IL instructions (operand sizes from System.Reflection.Emit.OpCodes), keep call/callvirt/newobj/ldftn targets.
+    var ops = OpTable();
+    var res = new List<string>();
+    int i = 0;
+    while (i < il.Length)
+    {
+        short code = il[i] == 0xFE && i + 1 < il.Length ? (short)(0xFE00 | il[i + 1]) : il[i];
+        i += code > 0xFF || code < 0 ? 2 : 1;
+        if (!ops.TryGetValue(code, out var op)) break;
+        int size = op.OperandType switch
+        {
+            System.Reflection.Emit.OperandType.InlineNone => 0,
+            System.Reflection.Emit.OperandType.ShortInlineBrTarget or System.Reflection.Emit.OperandType.ShortInlineI or System.Reflection.Emit.OperandType.ShortInlineVar => 1,
+            System.Reflection.Emit.OperandType.InlineVar => 2,
+            System.Reflection.Emit.OperandType.InlineI8 or System.Reflection.Emit.OperandType.InlineR => 8,
+            System.Reflection.Emit.OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, i),
+            _ => 4,
+        };
+        if (op.Name is "call" or "callvirt" or "newobj" or "ldftn" or "ldvirtftn")
+        {
+            var h = MetadataTokens.EntityHandle(BitConverter.ToInt32(il, i));
+            string? name = h.Kind switch
+            {
+                HandleKind.MemberReference => Describe(md, (MemberReferenceHandle)h),
+                HandleKind.MethodDefinition => DescribeDef(md, (MethodDefinitionHandle)h),
+                HandleKind.MethodSpecification => DescribeSpec(md, (MethodSpecificationHandle)h),
+                _ => null,
+            };
+            if (name != null) res.Add(name);
+        }
+        i += size;
+    }
+    return res;
+}
+static Dictionary<short, System.Reflection.Emit.OpCode> OpTable() =>
+    typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Select(f => (System.Reflection.Emit.OpCode)f.GetValue(null)!).ToDictionary(o => o.Value, o => o);
+static string? DescribeSpec(MetadataReader md, MethodSpecificationHandle h)
+{
+    var ms = md.GetMethodSpecification(h);
+    return ms.Method.Kind switch
+    {
+        HandleKind.MemberReference => Describe(md, (MemberReferenceHandle)ms.Method),
+        HandleKind.MethodDefinition => DescribeDef(md, (MethodDefinitionHandle)ms.Method),
+        _ => null,
+    };
 }
 static string Describe(MetadataReader md, MemberReferenceHandle h)
 {
