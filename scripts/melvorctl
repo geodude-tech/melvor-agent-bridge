@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""melvorctl: talk to the melvor-agent-bridge over its unix socket and print compact JSON.
+
+  melvorctl health
+  melvorctl state [--fields summary,bank,astrology,currencies,all]
+  melvorctl events [--since N] [--max N]
+
+Socket: $MELVOR_AGENT_SOCKET, else "socket_path" in the config
+($MELVOR_AGENT_CONFIG, else ${XDG_CONFIG_HOME:-~/.config}/melvor-agent/config.json),
+else ${XDG_STATE_HOME:-~/.local/state}/melvor-agent/melvor-agent.sock.
+Exit status: 0 on HTTP 200, 1 on any other answer, 2 when the bridge is not reachable.
+"""
+import argparse, http.client, json, os, socket, sys, urllib.parse
+
+def _xdg(var, fallback):
+    return os.environ.get(var) or os.path.join(os.path.expanduser("~"), fallback)
+
+def socket_path():
+    if os.environ.get("MELVOR_AGENT_SOCKET"):
+        return os.environ["MELVOR_AGENT_SOCKET"]
+    cfg = os.environ.get("MELVOR_AGENT_CONFIG") or os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "melvor-agent", "config.json")
+    try:
+        with open(cfg) as f:
+            p = json.load(f).get("socket_path")
+            if p:
+                return os.path.expanduser(p)
+    except (OSError, ValueError):
+        pass
+    return os.path.join(_xdg("XDG_STATE_HOME", ".local/state"), "melvor-agent", "melvor-agent.sock")
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout=8):
+        super().__init__("localhost", timeout=timeout)
+        self._path = path
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._path)
+        self.sock = s
+
+def get(path, query=None):
+    url = path + ("?" + urllib.parse.urlencode(query) if query else "")
+    sp = socket_path()
+    try:
+        c = UnixHTTPConnection(sp)
+        c.request("GET", url)
+        r = c.getresponse()
+        body = r.read().decode("utf-8", "replace")
+        return r.status, body
+    except (OSError, http.client.HTTPException) as e:
+        print(json.dumps({"ok": False, "error": "bridge not reachable", "socket": sp, "detail": str(e)}, separators=(",", ":")))
+        sys.exit(2)
+
+def main():
+    ap = argparse.ArgumentParser(prog="melvorctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("health")
+    st = sub.add_parser("state"); st.add_argument("--fields", default=None)
+    ev = sub.add_parser("events"); ev.add_argument("--since", type=int, default=0); ev.add_argument("--max", type=int, default=100)
+    a = ap.parse_args()
+    if a.cmd == "health":
+        code, body = get("/health")
+    elif a.cmd == "state":
+        code, body = get("/state", {"fields": a.fields} if a.fields else None)
+    else:
+        code, body = get("/events", {"since": a.since, "max": a.max})
+    try:
+        print(json.dumps(json.loads(body), separators=(",", ":")))
+    except ValueError:
+        print(json.dumps({"ok": False, "status": code, "raw": body[:500]}, separators=(",", ":")))
+    sys.exit(0 if code == 200 else 1)
+
+if __name__ == "__main__":
+    main()

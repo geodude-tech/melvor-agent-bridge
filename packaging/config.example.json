@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to ${XDG_CONFIG_HOME:-~/.config}/melvor-agent/config.json (install.sh writes one). Every key is optional.",
+  "expected_game_sha256": "sha256 of data_GamesByMalcs.Melvor2_linuxbsd_x86_64/GamesByMalcs.Melvor2.dll; install.sh fills this in",
+  "socket_path": "~/.local/state/melvor-agent/melvor-agent.sock",
+  "log_path": "~/.local/state/melvor-agent/bridge.log",
+  "kill_switch_files": ["~/.config/melvor-agent/disabled"],
+  "key_items": ["MelvorBase:BucketofSand", "MelvorBase:RuniteOre"]
+}

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The assembly name is what packaging/override.cfg names as Godot's C# project, and Godot looks for it in
+    data_MelvorAgentBridge_linuxbsd_x86_64/MelvorAgentBridge.dll next to the game executable.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MelvorAgentBridge</AssemblyName>
+    <RootNamespace>MelvorAgentBridge</RootNamespace>
+    <Version>0.1.0</Version>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Ships its own runtime, the same patch version as the game, so the data folder is a plain copy. -->
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GameRef>$(MSBuildThisFileDirectory)../../ref</GameRef>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile-time only. At run time these load from the game's own data folder. Never copied. -->
+    <Reference Include="GodotSharp"><HintPath>$(GameRef)/GodotSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="GamesByMalcs.Melvor2"><HintPath>$(GameRef)/GamesByMalcs.Melvor2.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Same runtime switches the game's own runtimeconfig uses. -->
+    <RuntimeHostConfigurationOption Include="System.Reflection.Metadata.MetadataUpdater.IsSupported" Value="false" />
+    <RuntimeHostConfigurationOption Include="System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization" Value="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Phase 3 design notes live in docs/ and are deliberately not compiled. Nothing that changes the game is built. -->
+    <Compile Remove="../../docs/**" />
+  </ItemGroup>
+</Project>

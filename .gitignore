@@ -1,0 +1,17 @@
+# Copies of the game's managed DLLs used only to compile against. Never commit or redistribute.
+ref/
+# Build output and the assembled install payload (rebuild with scripts/package.sh)
+bin/
+obj/
+payload/
+*.nupkg
+# Secrets and per-machine config
+*.token
+*.sock
+config.json
+config.local.json
+.env
+*.local
+# Decompiled code must never be in this repo
+decomp/
+*.decompiled.cs
