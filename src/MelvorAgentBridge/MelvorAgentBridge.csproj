@@ -7,14 +7,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>MelvorAgentBridge</AssemblyName>
     <RootNamespace>MelvorAgentBridge</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Ships its own runtime, the same patch version as the game, so the data folder is a plain copy. -->
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

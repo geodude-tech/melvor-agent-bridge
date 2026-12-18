@@ -55,9 +55,11 @@ internal static class Bootstrap
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void StartGame(nint godotDllHandle, nint outManagedCallbacks, nint unmanagedCallbacks, int unmanagedCallbacksSize)
     {
+        // Godot 4.8 order: native funcs first, then the new marshaling setup, then the DllImport resolver.
+        Godot.NativeInterop.NativeFuncs.Initialize(unmanagedCallbacks, unmanagedCallbacksSize);
+        Godot.NativeInterop.Marshaling.Initialize();
         DllImportResolver resolver = new Godot.NativeInterop.GodotDllImportResolver(godotDllHandle).OnResolveDllImport;
         NativeLibrary.SetDllImportResolver(typeof(Godot.GodotObject).Assembly, resolver);
-        Godot.NativeInterop.NativeFuncs.Initialize(unmanagedCallbacks, unmanagedCallbacksSize);
         Godot.Bridge.ManagedCallbacks.Create(outManagedCallbacks);
         Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(GamesByMalcs.Melvor2.Game).Assembly);
     }

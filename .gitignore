@@ -15,3 +15,7 @@ config.local.json
 # Decompiled code must never be in this repo
 decomp/
 *.decompiled.cs
+# Release tarballs and backups of the reference DLLs (never commit)
+*.tar.gz
+*.tgz
+ref-*/

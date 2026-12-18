@@ -4,7 +4,7 @@ An agent-first interface to the **Linux build** of Melvor Idle 2 (Steam Early Ac
 It runs inside the game and answers small JSON requests over a unix socket, so scripts and agents can read the
 game's live state, and make a short list of player-level changes, without screenshots or clicking.
 
-Version 0.2.0 (phase 3): reads `GET /health`, `GET /state`, `GET /events`, plus **six allowlisted writes**
+Version 0.2.1 (phase 3, rebuilt for the Dec 18 game update: Godot 4.8, .NET 10.0.16): reads `GET /health`, `GET /state`, `GET /events`, plus **six allowlisted writes**
 (`POST /astrology/study`, `/astrology/unlock`, `/skill/start`, `/skill/stop`, `/shop/buy`, `/bank/sell`). Every
 write is a dry run unless the body says `"dry_run": false`, every call is audited, and `tests/Verify` fails the
 build if any other state-changing game member is referenced. See "Writes" below.
@@ -15,14 +15,14 @@ are in this repository or its payload.
 
 ## How loading works
 
-Melvor Idle 2 is a Godot 4.7 (.NET) game. Godot reads an `override.cfg` next to the executable, which may override
+Melvor Idle 2 is a Godot 4.8 (.NET) game. Godot reads an `override.cfg` next to the executable, which may override
 project settings. Ours sets one:
 
     [dotnet]
     project/assembly_name="MelvorAgentBridge"
 
 Godot then loads `data_MelvorAgentBridge_linuxbsd_x86_64/MelvorAgentBridge.dll` (with the self-contained .NET
-runtime in that folder, the same 10.0.15 the game ships; byte-identical to the game's copy) and calls its
+runtime in that folder, the same 10.0.16 the game ships; byte-identical to the game's copy) and calls its
 `GodotPlugins.Game.Main.InitializeFromGameProject` (`godotsharp_game_main_init`) in place of the game's.
 The bridge:
 
