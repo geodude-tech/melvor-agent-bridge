@@ -9,6 +9,7 @@ for f in GamesByMalcs.Melvor2.dll GodotSharp.dll; do
   [[ -f "$ROOT/ref/$f" ]] || { echo "missing ref/$f: copy it from your game's data_GamesByMalcs.Melvor2_linuxbsd_x86_64/" >&2; exit 1; }
 done
 dotnet build "$ROOT/src/$NAME/$NAME.csproj" -c Release -nologo -v q
+dotnet run --project "$ROOT/tests/Runout" -c Release -- "$ROOT"
 dotnet run --project "$ROOT/tests/Verify" -c Release -- "$ROOT"
 dotnet run --project "$ROOT/tests/Smoke" -c Release -- "$ROOT"
 OUT="$ROOT/payload"

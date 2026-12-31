@@ -3,7 +3,9 @@
 
   melvorctl health
   melvorctl state [--fields summary,bank,astrology,currencies,all]
+      active[] includes runout {crafts_left, limiting_input, inputs:[{id,have,per_craft}], eta_s} or null
   melvorctl events [--since N] [--max N]
+      action_stopped events include reason: out_of_inputs | user_stopped | unknown
 
 Writes (every one is a DRY RUN unless --yes is given; the bridge also defaults to dry_run):
   melvorctl study CONSTELLATION                       [--yes]

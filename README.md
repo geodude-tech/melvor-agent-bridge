@@ -4,7 +4,7 @@ An agent-first interface to the **Linux build** of Melvor Idle 2 (Steam Early Ac
 It runs inside the game and answers small JSON requests over a unix socket, so scripts and agents can read the
 game's live state, and make a short list of player-level changes, without screenshots or clicking.
 
-Version 0.2.1 (phase 3, rebuilt for the Dec 18 game update: Godot 4.8, .NET 10.0.16): reads `GET /health`, `GET /state`, `GET /events`, plus **six allowlisted writes**
+Version 0.3.0 (state schema 2: `active[].runout` and `action_stopped.reason`; rebuilt for the Dec 18 game update: Godot 4.8, .NET 10.0.16): reads `GET /health`, `GET /state`, `GET /events`, plus **six allowlisted writes**
 (`POST /astrology/study`, `/astrology/unlock`, `/skill/start`, `/skill/stop`, `/shop/buy`, `/bank/sell`). Every
 write is a dry run unless the body says `"dry_run": false`, every call is audited, and `tests/Verify` fails the
 build if any other state-changing game member is referenced. See "Writes" below.
@@ -64,15 +64,28 @@ to be run.
     payload/melvorctl events --since 0            # then pass back "next"
     curl --unix-socket ~/.local/state/melvor-agent/melvor-agent.sock http://localhost/health
 
-- `GET /health`: mod and game version, game loaded, offline-progress flag, version gate (expected vs actual
-  SHA-256 and the reason when closed), kill switch files and whether one is present, `writes: "not_built"`.
-- `GET /state[?fields=summary,bank,astrology,currencies,all]`: active actions with seconds left in the current
+- `GET /health`: mod and game version, `state_schema`, game loaded, offline-progress flag, version gate (expected vs actual
+  SHA-256 and the reason when closed), kill switch files and whether one is present, `writes: "allowlist"`.
+- `GET /state[?fields=summary,bank,astrology,currencies,all]`: `state_schema` (2), active actions with seconds left in the current
   cycle, gold, bank used/max, counts for configured `key_items`, every skill `[level, xp]`, the studied
   constellation's knowledge and node counts `[unlocked, available, total]` with the next node's knowledge.
   Detail fields add every bank stack, every constellation, every currency. Ids drop the `MelvorBase:` prefix.
+  Each `active[]` entry also has `runout`:
+  `{crafts_left, limiting_input, inputs:[{id, have, per_craft}], eta_s}`, or `null` when there is no input cap
+  (Woodcutting, Mining, Fishing without a readable bait cost, Agility, Astrology, combat) or a cost cannot be read.
+  `crafts_left` is the guaranteed lower bound `min(floor(have / per_craft))` from the live recipe costs and bank
+  counts. Input preservation is ignored because it can only make the batch last longer. `limiting_input` is the
+  first input that reaches that minimum. `eta_s` is `cycle_s_left + (remaining_steps-1)×interval + (crafts_left-1)×steps×interval`
+  using the recipe's effective interval and Steps. Step-skip is not applied (that would be an estimate), so a
+  skip can finish sooner. `eta_s` is `null` when interval, Steps, remaining steps of the current craft, or
+  `cycle_s_left` cannot be read. A 1-step recipe always has one step left. Multi-step recipes currently report
+  `eta_s: null` unless remaining steps of the craft in progress can be read; `crafts_left` is still set.
+  Herblore is multi-stage, so `eta_s` is `null`. Currency costs are included in `inputs` when the recipe has them.
 - `GET /events?since=<cursor>[&max=N]`: ring buffer (512) of `action_started`, `action_stopped`, `level_up`,
   `astrology_studying`, `astrology_minor_unlocked`, `astrology_major_unlocked`, `character_opened`, fed by the
-  game's own events. Returns `next` to pass as the next cursor and `truncated` if events were dropped.
+  game's own events. `action_stopped` includes `reason`: `out_of_inputs` when the recipe cannot pay for another
+  craft, `user_stopped` when a stop was queued or `/skill/stop` ran, otherwise `unknown`. Returns `next` to pass
+  as the next cursor and `truncated` if events were dropped.
 
 All game reads run on Godot's main thread (queued, at most 4 per frame, 3 s timeout, refused while the game
 computes offline progress).
@@ -178,6 +191,8 @@ Needs the .NET 10 SDK. Copy two files from **your own** install's
 version check). Then `scripts/package.sh`.
 
 Tests (no game needed):
+- `tests/Runout`: pure run-out math for a 1-input recipe, a multi-input recipe, and the null gathering case;
+  eta_s from interval × Steps; stop-reason mapping. Does not load the game.
 - `tests/Verify`: entry-point type/method/`EntryPoint` and signature match the game's; the bootstrap's IL call
   sequence equals the game's entry point; every member reference resolves in `ref/`; the `UnsafeAccessor` target
   exists; every allowlisted write member exists in `ref/` with its parameter count; no other state-changing
@@ -195,10 +210,10 @@ Tests (no game needed):
 
     src/MelvorAgentBridge/   Entry (Godot entry point), Bootstrap (game hand-off), BridgeHost (routes),
                              UnixHttpServer, FramePump (main thread), GameLocator, StateReader, EventFeed,
-                             VersionGate, BridgeConfig, Log
+                             RunoutMath (pure), RunoutReader, VersionGate, BridgeConfig, Log
     src/MelvorAgentBridge/Writes/  Rails (pure rules), WriteDispatcher (checks, audit, queue), Audit,
                              GameWrites (the six endpoints, the only game write calls), StopAfter
-    tests/Verify, tests/Smoke
+    tests/Runout, tests/Verify, tests/Smoke
     scripts/                 package.sh, install.sh, uninstall.sh, melvorctl
     packaging/               override.cfg, config.example.json
     docs/phase3-actions.md   write design (built in 0.2.0; differences listed there)

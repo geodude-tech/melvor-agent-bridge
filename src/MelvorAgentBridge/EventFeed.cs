@@ -17,30 +17,36 @@ namespace MelvorAgentBridge;
 /// A ring buffer of game events (action started/stopped, level up, astrology unlocks, studied constellation
 /// changed, shop purchases, item sales, and the bridge's own applied writes), filled by handlers on the game's own events. Handlers run on whatever thread the game raises them
 /// on (the offline-progress thread too), so they only record ids under a lock and never throw into the game.
+/// action_stopped carries reason: out_of_inputs, user_stopped, or unknown.
 /// </summary>
 public static class EventFeed
 {
     const int Capacity = 512;
-    sealed record Entry(long Seq, long AtMs, string Type, string? Skill, string? Target, int? Level, long? Qty);
+    sealed record Entry(long Seq, long AtMs, string Type, string? Skill, string? Target, int? Level, long? Qty, string? Reason);
     static readonly Entry?[] Ring = new Entry?[Capacity];
     static readonly object Gate = new();
     static long s_next = 1;
     static Game? s_attached;
     static readonly List<Action> s_detach = new();
+    static volatile bool s_bridgeStop;
 
     public static long NextSeq { get { lock (Gate) return s_next; } }
 
     /// <summary>Any thread. Used by the write path for bridge-made changes ("write_*" events).</summary>
-    internal static void Record(string type, string? skill, string? target, long? qty) => Add(type, skill, target, null, qty);
+    internal static void Record(string type, string? skill, string? target, long? qty)
+    {
+        if (type == "write_stop") s_bridgeStop = true;
+        Add(type, skill, target, null, qty);
+    }
 
-    static void Add(string type, string? skill, string? target = null, int? level = null, long? qty = null)
+    static void Add(string type, string? skill, string? target = null, int? level = null, long? qty = null, string? reason = null)
     {
         try
         {
             lock (Gate)
             {
                 long seq = s_next++;
-                Ring[seq % Capacity] = new Entry(seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), type, Short(skill), Short(target), level, qty);
+                Ring[seq % Capacity] = new Entry(seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), type, Short(skill), Short(target), level, qty, reason);
             }
         }
         catch { }
@@ -62,7 +68,18 @@ public static class EventFeed
         try
         {
             EventHandler<ActionStartedEventArgs> started = (_, e) => { try { Add("action_started", e.Action.Entity.Id, e.Action.CurrentDescription?.Id); } catch { } };
-            EventHandler<ActionStoppedEventArgs> stopped = (_, e) => { try { Add("action_stopped", e.Action.Entity.Id, e.Action.CurrentDescription?.Id); } catch { } };
+            EventHandler<ActionStoppedEventArgs> stopped = (_, e) =>
+            {
+                try
+                {
+                    bool bridge = s_bridgeStop;
+                    s_bridgeStop = false;
+                    bool? afford = s_attached != null ? RunoutReader.CanAffordNextCraft(s_attached, e.Action) : null;
+                    string reason = RunoutMath.StopReason(afford, e.Action.QueueStop, bridge);
+                    Add("action_stopped", e.Action.Entity.Id, e.Action.CurrentDescription?.Id, reason: reason);
+                }
+                catch { }
+            };
             g.ActionManager.ActionStarted += started;
             g.ActionManager.ActionStopped += stopped;
             s_detach.Add(() => { g.ActionManager.ActionStarted -= started; g.ActionManager.ActionStopped -= stopped; });
@@ -148,6 +165,7 @@ public static class EventFeed
                     if (e.Target != null) w.WriteString("target", e.Target);
                     if (e.Level != null) w.WriteNumber("level", e.Level.Value);
                     if (e.Qty != null) w.WriteNumber("qty", e.Qty.Value);
+                    if (e.Reason != null) w.WriteString("reason", e.Reason);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();

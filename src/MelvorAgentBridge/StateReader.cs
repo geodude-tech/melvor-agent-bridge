@@ -18,7 +18,7 @@ namespace MelvorAgentBridge;
 /// <summary>
 /// Builds /state JSON from the live game. Main thread only (called through FramePump). Read-only: it calls
 /// getters and nothing else. Ids drop the "MelvorBase:" prefix to keep the summary small.
-/// Summary (default): active actions with cycle time left, gold, bank used/max, configured key item counts,
+/// Summary (default): active actions with cycle time left and runout, gold, bank used/max, configured key item counts,
 /// every skill [level, xp], and the studied constellation's node counts.
 /// ?fields= adds detail: bank (every stack), astrology (every constellation), currencies, all.
 /// </summary>
@@ -38,6 +38,7 @@ public static class StateReader
             w.WriteBoolean("ok", true);
             w.WriteNumber("at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             w.WriteString("game_version", BridgeHost.GameVersion);
+            w.WriteNumber("state_schema", BridgeHost.StateSchema);
             w.WriteNumber("events_next", EventFeed.NextSeq);
 
             Section(w, "active", v => Active(v, g));
@@ -111,9 +112,34 @@ public static class StateReader
                 w.WriteNumber("cycle_s", Math.Round((double)t.WaitTicks / Constants.TicksPerSecond, 2));
                 w.WriteNumber("cycle_s_left", Math.Round((double)t.TicksLeft / Constants.TicksPerSecond, 2));
             }
+            WriteRunout(w, g, a);
             w.WriteEndObject();
         }
         w.WriteEndArray();
+    }
+
+    static void WriteRunout(Utf8JsonWriter w, Game g, ActionComponent a)
+    {
+        w.WritePropertyName("runout");
+        RunoutSnapshot? r = RunoutReader.For(g, a);
+        if (r == null) { w.WriteNullValue(); return; }
+        w.WriteStartObject();
+        w.WriteNumber("crafts_left", r.CraftsLeft);
+        if (r.LimitingInput != null) w.WriteString("limiting_input", r.LimitingInput);
+        else w.WriteNull("limiting_input");
+        w.WriteStartArray("inputs");
+        foreach (RunoutCost i in r.Inputs)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", i.Id);
+            w.WriteNumber("have", i.Have);
+            w.WriteNumber("per_craft", i.PerCraft);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        if (r.EtaS is { } eta) w.WriteNumber("eta_s", eta);
+        else w.WriteNull("eta_s");
+        w.WriteEndObject();
     }
 
     static long Currency(BankEntity bank, string id)
