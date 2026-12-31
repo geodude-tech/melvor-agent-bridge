@@ -63,7 +63,7 @@ Check(File.GetUnixFileMode(Path.GetDirectoryName(sock)!) == (UnixFileMode.UserRe
 Check(!new UnixHttpServer(sock, handle).Start(), "a second server refuses to steal a live socket");
 
 var h = Curl("GET", "/health");
-Check(h.code == 200 && h.body.Contains("\"ok\":true") && h.body.Contains("\"writes\":\"allowlist\"") && h.body.Contains("\"engaged\":false"), "/health 200, gate ok, writes allowlist, kill switch off");
+Check(h.code == 200 && h.body.Contains("\"ok\":true") && h.body.Contains("\"writes\":\"allowlist\"") && h.body.Contains("\"engaged\":false") && h.body.Contains("\"state_schema\":2"), "/health 200, gate ok, writes allowlist, kill switch off, state_schema 2");
 foreach (var r in new[] { "/astrology/study", "/astrology/unlock", "/skill/start", "/skill/stop", "/shop/buy", "/bank/sell" })
     Check(h.body.Contains("\"POST " + r + "\""), $"/health lists POST {r}");
 var ev = Curl("GET", "/events?since=0");
@@ -270,6 +270,8 @@ VersionGate.Check(gameDll, hash);
 var hh = Ctl("health");
 Check(hh.exit == 0 && hh.output.StartsWith("{\"ok\":true"), "melvorctl health prints compact JSON");
 Check(Ctl("events", "--since", "0").output.Contains("\"events\""), "melvorctl events works");
+Check(RunoutMath.Compute(null, 3, 1, 1, 1) == null, "runout: gathering with no inputs is null");
+Check(RunoutMath.Compute(new[] { new RunoutCost("Bone", 5, 1) }, 3, 1, 1, 0.5) is { CraftsLeft: 5 }, "runout: 1-input crafts_left from bank count");
 File.WriteAllText(killFile, "");
 var cmds = new (string[] Args, string Endpoint, string ArgsHas)[]
 {

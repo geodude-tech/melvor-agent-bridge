@@ -19,6 +19,8 @@ namespace MelvorAgentBridge;
 public static class BridgeHost
 {
     public const string ModName = "melvor-agent-bridge";
+    /// <summary>Bumped when /state fields change. 2 adds active[].runout and state_schema.</summary>
+    public const int StateSchema = 2;
     public static volatile string GameVersion = "unknown";
     static volatile bool s_gameLoaded, s_paused;
     static SceneTree? s_tree;
@@ -179,6 +181,7 @@ public static class BridgeHost
             w.WriteBoolean("ok", VersionGate.Ok);
             w.WriteString("mod", ModName);
             w.WriteString("mod_version", Bootstrap.Version);
+            w.WriteNumber("state_schema", StateSchema);
             w.WriteString("game_version", GameVersion);
             w.WriteBoolean("game_loaded", s_gameLoaded);
             w.WriteBoolean("offline_computing", s_paused);

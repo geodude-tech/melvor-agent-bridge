@@ -7,7 +7,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>MelvorAgentBridge</AssemblyName>
     <RootNamespace>MelvorAgentBridge</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
